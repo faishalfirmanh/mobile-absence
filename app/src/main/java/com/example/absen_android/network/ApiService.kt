@@ -186,6 +186,27 @@ data class YearlyReportResponse(
     val data: List<ReportItem>?
 )
 
+// ── Check Already Absen (public, pakai key) ───────────────────────────────────
+data class AbsenTypeStatus(
+    val status: String,          // "sudah" | "belum" | "menunggu"
+    val batas_waktu: String,
+    val waktu_absen: String? = null
+)
+
+data class CheckAbsenData(
+    val employee_id: Int,
+    val tanggal: String,
+    val perlu_getar: Boolean,
+    val alasan: List<String> = emptyList(),   // ["check_in"] / ["check_out"] / keduanya
+    val check_in: AbsenTypeStatus,
+    val check_out: AbsenTypeStatus
+)
+
+data class CheckAbsenResponse(
+    val status: Boolean,
+    val message: String,
+    val data: CheckAbsenData? = null
+)
 
 // ════════════════════════════════════════════════════════════════════════════
 // TAMBAHKAN KE FILE: ApiService.kt  (com.example.absen_android.network)
@@ -319,4 +340,13 @@ interface ApiService {
         @Header("Authorization") token: String,
         @Query("year") year: String
     ): Response<YearlyReportResponse>
+
+
+    @FormUrlEncoded
+    @POST("public-access/check_already_absen")
+    suspend fun checkAlreadyAbsen(
+        @Field("employee_id") employeeId: Int,
+        @Field("date_now") dateNow: String,
+        @Field("key") key: String = "namiroh123"   // tanpa @, sama dengan yang berhasil di curl
+    ): Response<CheckAbsenResponse>
 }

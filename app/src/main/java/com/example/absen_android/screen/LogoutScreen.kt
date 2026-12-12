@@ -1,6 +1,7 @@
 package com.example.absen_android.screen
 
 import android.widget.Toast
+import com.example.absen_android.utils.AbsenScheduler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -251,6 +252,7 @@ fun LogoutScreen(onLogoutConfirmed: () -> Unit = {}) {
                     Button(
                         onClick = {
                             showDialog = false
+                            AbsenScheduler.stop(context)
                             onLogoutConfirmed()
                         },
                         modifier = Modifier.fillMaxWidth(),

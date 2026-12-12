@@ -1,5 +1,5 @@
 package com.example.absen_android.screen
-
+import com.example.absen_android.utils.AbsenScheduler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -160,6 +160,8 @@ fun LoginScreen(
                                     ) {
                                         // ── Save full response to file ────────
                                         SessionManager.saveSession(context, body)
+                                        body.user?.let { AbsenScheduler.start(context, it.id) }          // ← TAMBAH
+                                        AbsenScheduler.requestIgnoreBatteryOptimization(context)
                                         onLoginSuccess()
                                     } else {
                                         errorMessage = body?.message ?: "Login gagal"

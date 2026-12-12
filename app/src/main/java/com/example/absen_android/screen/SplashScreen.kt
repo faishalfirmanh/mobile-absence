@@ -2,6 +2,7 @@ package com.example.absen_android.screen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import com.example.absen_android.utils.AbsenScheduler
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -43,6 +44,10 @@ fun SplashScreen(
         if (token.isNullOrBlank()) {
             SessionManager.clearSession(context)
             onSessionInvalid(false)
+            // ── Jalankan pengingat absen di background (aman dipanggil berulang) ──
+            SessionManager.getSession(context)?.user?.id?.let {
+                AbsenScheduler.start(context, it)
+            }
             return@LaunchedEffect
         }
 
