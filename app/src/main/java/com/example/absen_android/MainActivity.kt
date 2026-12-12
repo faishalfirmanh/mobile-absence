@@ -19,8 +19,13 @@ class MainActivity : ComponentActivity() {
 
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            // Ditolak (atau diblokir permanen) -> arahkan ke pengaturan
-            if (!granted) showNotificationHintAndOpenSettings()
+            if (granted) {
+                // Notifikasi sudah aman -> lanjut minta pengecualian baterai
+                AbsenScheduler.requestIgnoreBatteryOptimization(this)
+            } else {
+                // Ditolak (atau diblokir permanen) -> arahkan ke pengaturan
+                showNotificationHintAndOpenSettings()
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +40,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun ensureNotificationEnabled() {
-        if (NotificationManagerCompat.from(this).areNotificationsEnabled()) return
+        if (NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            // Aman dipanggil berulang: langsung return kalau sudah dikecualikan
+            AbsenScheduler.requestIgnoreBatteryOptimization(this)
+            return
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)

@@ -48,7 +48,16 @@ class AbsenForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startAsForeground()
+        // Wajib dipanggil cepat setelah startForegroundService(); dilindungi karena Android 12+
+        // bisa menolak start foreground dari background.
+        try {
+            startAsForeground()
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal startForeground, watchdog akan mencoba lagi", e)
+            AbsenScheduler.scheduleWatchdog(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         // Intent null = service di-restart sistem (START_STICKY) -> ambil dari prefs
         val employeeId = intent?.getIntExtra(EXTRA_EMPLOYEE_ID, -1)?.takeIf { it > 0 }
@@ -66,13 +75,33 @@ class AbsenForegroundService : Service() {
         loopJob = scope.launch {
             while (isActive) {
                 val startedAt = SystemClock.elapsedRealtime()
+
+                // Pengaman: kalau service dimatikan paksa, alarm ini yang menghidupkannya lagi.
+                // Selama service hidup, alarm ini terus diundur sehingga tidak pernah menyala.
+                AbsenScheduler.scheduleWatchdog(applicationContext)
+
                 checkAndAlert(employeeId)
+
                 // total siklus = 60 detik (termasuk durasi alert ±15 detik)
                 val elapsed = SystemClock.elapsedRealtime() - startedAt
-                delay((INTERVAL_MS - elapsed).coerceAtLeast(5_000L))//set menitan
+                delay((INTERVAL_MS - elapsed).coerceAtLeast(5_000L))
             }
         }
         return START_STICKY
+    }
+
+    // Dipanggil saat app di-swipe dari recent apps (service tetap jalan karena stopWithTask=false)
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        AbsenScheduler.scheduleWatchdog(applicationContext)
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun debugToast(msg: String) {
+        mainHandler.post {
+            android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private suspend fun checkAndAlert(employeeId: Int) {
@@ -84,16 +113,19 @@ class AbsenForegroundService : Service() {
             if (resp.isSuccessful) {
                 val data = resp.body()?.data
                 Log.d(TAG, "perlu_getar=${data?.perlu_getar}, alasan=${data?.alasan}")
+                debugToast("DEBUG ok: perlu_getar=${data?.perlu_getar} alasan=${data?.alasan}")
                 if (data != null && data.perlu_getar) {
                     AbsenAlert.fire(applicationContext, data.alasan)
                 }
             } else {
                 Log.w(TAG, "check_already_absen HTTP ${resp.code()}")
+                debugToast("DEBUG HTTP ${resp.code()}: ${resp.errorBody()?.string()?.take(120)}")
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Gagal cek absen, coba lagi di siklus berikutnya", e)
+            Log.w(TAG, "Gagal cek absen", e)
+            debugToast("DEBUG error: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -116,7 +148,7 @@ class AbsenForegroundService : Service() {
         val notif: Notification = NotificationCompat.Builder(this, FGS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Pengingat absen aktif")
-            .setContentText("Mengecek status absen setiap 1 menit")
+            .setContentText("Mengecek status absen setiap 5 menit")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pendingIntent)

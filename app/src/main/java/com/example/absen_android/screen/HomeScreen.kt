@@ -55,6 +55,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.absen_android.network.RetrofitClient
+import com.example.absen_android.utils.AbsenAlert
 import com.example.absen_android.utils.DeviceLocation
 import com.example.absen_android.utils.DeviceUtils
 import com.example.absen_android.utils.ImageUtils
@@ -95,6 +96,7 @@ fun HomeScreen() {
     val context        = LocalContext.current
     val scope          = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+
 
     // Location
     var location          by remember { mutableStateOf<DeviceLocation?>(null) }
@@ -257,6 +259,13 @@ fun HomeScreen() {
         Text("Halo, $fullname", fontSize = 16.sp, color = Color.Gray)
         Text("Role: $role", fontSize = 14.sp, color = Color.Gray)
 
+//        Button(onClick = {
+//            scope.launch(Dispatchers.Default) {
+//                AbsenAlert.fire(context.applicationContext, listOf("check_in"))
+//            }
+//        }) {
+//            Text("TEST ALERT")
+//        }
         // Mock GPS warning
         if (isMockDetected) {
             Card(

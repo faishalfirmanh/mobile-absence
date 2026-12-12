@@ -2,7 +2,6 @@ package com.example.absen_android.screen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import com.example.absen_android.utils.AbsenScheduler
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -22,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.absen_android.network.RetrofitClient
+import com.example.absen_android.utils.AbsenScheduler
 import com.example.absen_android.utils.SessionManager
 
 @Composable
@@ -30,6 +30,13 @@ fun SplashScreen(
     onSessionInvalid: (tokenExpired: Boolean) -> Unit
 ) {
     val context = LocalContext.current
+
+    // Nyalakan pengingat absen (aman dipanggil berulang). Hanya dipanggil saat sesi dianggap valid.
+    fun startReminder() {
+        SessionManager.getSession(context)?.user?.id?.let {
+            AbsenScheduler.start(context.applicationContext, it)
+        }
+    }
 
     LaunchedEffect(Unit) {
 
@@ -43,11 +50,8 @@ fun SplashScreen(
         val token = SessionManager.getToken(context)
         if (token.isNullOrBlank()) {
             SessionManager.clearSession(context)
+            AbsenScheduler.stop(context.applicationContext)
             onSessionInvalid(false)
-            // ── Jalankan pengingat absen di background (aman dipanggil berulang) ──
-            SessionManager.getSession(context)?.user?.id?.let {
-                AbsenScheduler.start(context, it)
-            }
             return@LaunchedEffect
         }
 
@@ -55,27 +59,28 @@ fun SplashScreen(
         try {
             val response = RetrofitClient.instance.validateToken("Bearer $token")
             when {
-                // Token valid → langsung ke Home
+                // Token valid → nyalakan pengingat, lalu ke Home
                 response.isSuccessful && response.body()?.success == true -> {
+                    startReminder()
                     onSessionValid()
                 }
 
-                // 401 = token benar-benar expired di server → hapus sesi, Login
+                // 401 = token benar-benar expired di server → hapus sesi, matikan pengingat, Login
                 response.code() == 401 -> {
                     SessionManager.clearSession(context)
+                    AbsenScheduler.stop(context.applicationContext)
                     onSessionInvalid(true)
                 }
 
-                // Error server lain (500, 503, dsb) → JANGAN hapus sesi,
-                // biarkan masuk dengan sesi yang masih ada
+                // Error server lain (500, 503, dsb) → JANGAN hapus sesi
                 else -> {
+                    startReminder()
                     onSessionValid()
                 }
             }
         } catch (e: Exception) {
-            // Tidak ada koneksi / timeout → JANGAN hapus sesi.
-            // User tetap bisa masuk dengan data sesi yang tersimpan.
-            // Sesi hanya dihapus jika server benar-benar bilang 401.
+            // Tidak ada koneksi / timeout → JANGAN hapus sesi
+            startReminder()
             onSessionValid()
         }
     }
