@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.absen_android.network.RetrofitClient
+import com.example.absen_android.utils.AbsenJadwal
 import com.example.absen_android.utils.SessionManager
 import kotlinx.coroutines.launch
 
@@ -160,6 +161,8 @@ fun LoginScreen(
                                     ) {
                                         // ── Save full response to file ────────
                                         SessionManager.saveSession(context, body)
+                                        AbsenJadwal.reset(context)                                  // ← TAMBAH: bersihkan sisa user lama
+                                        body.user?.jadwal?.let { AbsenJadwal.simpan(context, it) }
                                         body.user?.let { AbsenScheduler.start(context, it.id) }          // ← TAMBAH
                                         AbsenScheduler.requestIgnoreBatteryOptimization(context)
                                         onLoginSuccess()

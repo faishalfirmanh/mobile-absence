@@ -135,6 +135,10 @@ object AbsenAlert {
         }
     }
 
+    /** Hapus notifikasi pengingat (dipanggil saat karyawan sudah absen). */
+    fun clear(context: Context) {
+        NotificationManagerCompat.from(context).cancel(NOTIF_ID)
+    }
     // ── Notifikasi ────────────────────────────────────────────────────────────
     private fun showNotification(context: Context, alasan: List<String>) {
         val nm = NotificationManagerCompat.from(context)

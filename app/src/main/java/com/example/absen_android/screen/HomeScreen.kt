@@ -3,6 +3,7 @@ package com.example.absen_android.screen
 import android.Manifest
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons. Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -73,6 +74,13 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.LaunchedEffect
+import com.example.absen_android.network.WorkLocationItem
+
 fun getUriForFile(context: android.content.Context, file: File): Uri =
     FileProvider.getUriForFile(context, "com.example.absen_android.provider", file)
 
@@ -91,6 +99,19 @@ fun parseAttendanceError(errorBody: String?): String {
     } catch (_: Exception) { "Terjadi kesalahan" }
 }
 
+// is_location_dinamis bisa datang sebagai 1 / true / "1"
+fun Any?.toFlag(): Boolean = when (this) {
+    is Boolean -> this
+    is Number  -> this.toInt() != 0
+    is String  -> this == "1" || this.equals("true", ignoreCase = true)
+    else       -> false
+}
+
+fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+    val r = FloatArray(1)
+    android.location.Location.distanceBetween(lat1, lon1, lat2, lon2, r)
+    return r[0]
+}
 @Composable
 fun HomeScreen() {
     val context        = LocalContext.current
@@ -108,6 +129,16 @@ fun HomeScreen() {
     // Form
     var attendanceType    by remember { mutableStateOf("check_in") }
     var isSubmitting      by remember { mutableStateOf(false) }
+
+    // Lokasi dinamis
+    var isLocationDinamis      by remember { mutableStateOf(false) }
+    var defaultLocationId      by remember { mutableStateOf<Int?>(null) }
+    var workLocations          by remember { mutableStateOf<List<WorkLocationItem>>(emptyList()) }
+    var selectedLocationId     by remember { mutableStateOf<Int?>(null) }
+    var selectedDetail         by remember { mutableStateOf<WorkLocationItem?>(null) }
+    var isLoadingWorkLocations by remember { mutableStateOf(false) }
+    var workLocationError      by remember { mutableStateOf("") }
+    var showLocationMenu       by remember { mutableStateOf(false) }
 
     // Photo — stored as file path for stability
     var currentPhotoPath  by remember { mutableStateOf<String?>(null) }
@@ -153,6 +184,57 @@ fun HomeScreen() {
         }
     }
 
+    fun loadWorkingLocations() {
+        scope.launch {
+            isLoadingWorkLocations = true
+            workLocationError = ""
+            try {
+                val res = RetrofitClient.instance.getWorkingLocations()
+                val body = res.body()
+                if (res.isSuccessful && body?.status == true) {
+                    workLocations = body.data.orEmpty().filter { it.is_active != false }
+                    // Pra-pilih lokasi default user (users.location) kalau ada di daftar
+                    if (selectedLocationId == null) {
+                        selectedLocationId = defaultLocationId
+                            ?.takeIf { id -> workLocations.any { it.location_id == id } }
+                    }
+                } else {
+                    workLocationError = body?.message ?: "Gagal memuat daftar lokasi"
+                }
+            } catch (e: Exception) {
+                workLocationError = e.localizedMessage ?: "Gagal memuat daftar lokasi"
+            } finally {
+                isLoadingWorkLocations = false
+            }
+        }
+    }
+
+// Cek is_location_dinamis dari server; kalau true, muat daftar lokasi
+    LaunchedEffect(token) {
+        if (token == null) return@LaunchedEffect
+        try {
+            val res = RetrofitClient.instance.getUser("Bearer $token")
+            val u = res.body()?.data
+            if (res.isSuccessful && u != null) {
+                defaultLocationId = u.location
+                isLocationDinamis = u.is_location_dinamis.toFlag()
+                if (isLocationDinamis) loadWorkingLocations()
+            }
+        } catch (_: Exception) { /* tetap mode lokasi tetap */ }
+    }
+
+// Ambil detail lokasi terpilih lewat get_working_location_byId/{id}
+    LaunchedEffect(selectedLocationId) {
+        val id = selectedLocationId
+        if (id == null) { selectedDetail = null; return@LaunchedEffect }
+        selectedDetail = workLocations.firstOrNull { it.location_id == id }  // tampil dulu dari cache list
+        try {
+            val res = RetrofitClient.instance.getWorkingLocationById(id)
+            val d = res.body()
+            if (res.isSuccessful && d?.status == true && d.data != null) selectedDetail = d.data
+        } catch (_: Exception) { /* pakai data dari list */ }
+    }
+
     fun submitAbsence() {
         if (LocationUtils.isMockLocationEnabled(context)) {
             Toast.makeText(context, "⛔ GPS palsu terdeteksi!", Toast.LENGTH_LONG).show(); return
@@ -162,6 +244,10 @@ fun HomeScreen() {
         }
         if (token == null) {
             Toast.makeText(context, "Sesi tidak valid", Toast.LENGTH_SHORT).show(); return
+        }
+
+        if (isLocationDinamis && selectedLocationId == null) {
+            Toast.makeText(context, "Pilih lokasi absen terlebih dahulu", Toast.LENGTH_SHORT).show(); return
         }
         scope.launch {
             isSubmitting = true
@@ -182,7 +268,7 @@ fun HomeScreen() {
 
                 val res = RetrofitClient.instance.submitAttendance(
                     token          = "Bearer $token",
-                    locationId     = "1".rb(),
+                    locationId     = (if (isLocationDinamis) selectedLocationId.toString() else "1").rb(),
                     attendanceType = attendanceType.rb(),
                     latitude       = location!!.latitude.toString().rb(),
                     longitude      = location!!.longitude.toString().rb(),
@@ -197,7 +283,8 @@ fun HomeScreen() {
                 if (res.isSuccessful) {
                     val body = res.body()
                     if (body?.success == true) {
-                        Toast.makeText(context, "✅ ${body.message}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, "✅ ${body.message}\n📍 ${body.location_name ?: "-"}", Toast.LENGTH_LONG).show()
+                        //Toast.makeText(context, "✅ ${body.message}", Toast.LENGTH_LONG).show()
                         currentPhotoPath = null
                     } else {
                         Toast.makeText(context, "❌ ${body?.message ?: "Gagal"}", Toast.LENGTH_LONG).show()
@@ -283,6 +370,76 @@ fun HomeScreen() {
             }
         }
 
+        if (isLocationDinamis) {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), elevation = CardDefaults.cardElevation(4.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Lokasi Absen", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        IconButton(onClick = { loadWorkingLocations() }, enabled = !isLoadingWorkLocations) {
+                            if (isLoadingWorkLocations) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Filled.Refresh, contentDescription = "Muat ulang lokasi")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Box {
+                        OutlinedButton(
+                            onClick  = { showLocationMenu = true },
+                            enabled  = workLocations.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape    = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                selectedDetail?.location_name ?: "Pilih lokasi",
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1
+                            )
+                            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(expanded = showLocationMenu, onDismissRequest = { showLocationMenu = false }) {
+                            workLocations.forEach { loc ->
+                                DropdownMenuItem(
+                                    text = { Text(loc.location_name) },
+                                    onClick = {
+                                        selectedLocationId = loc.location_id
+                                        showLocationMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (workLocationError.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(workLocationError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                    }
+
+                    val d = selectedDetail
+                    val cur = location
+                    if (d != null) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        InfoRow("Alamat", d.address ?: "-")
+                        InfoRow("Radius", "${d.radius_meters?.toDoubleOrNull()?.toInt() ?: "-"} meter")
+
+                        val lat = d.latitude?.toDoubleOrNull()
+                        val lon = d.longitude?.toDoubleOrNull()
+                        val bebas = lat == 1.0 && lon == 1.0
+                        when {
+                            bebas -> InfoRow("Jarak", "Lokasi bebas (jarak tidak dicek)")
+                            cur != null && lat != null && lon != null -> {
+                                val jarak  = distanceMeters(cur.latitude, cur.longitude, lat, lon)
+                                val radius = d.radius_meters?.toDoubleOrNull() ?: 0.0
+                                InfoRow("Jarak Anda", "%.0f meter %s".format(jarak, if (jarak <= radius) "✅" else "⛔ di luar radius"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Attendance type
         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), elevation = CardDefaults.cardElevation(4.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -321,7 +478,8 @@ fun HomeScreen() {
             onClick  = { submitAbsence() },
             modifier = Modifier.fillMaxWidth().height(56.dp),
             shape    = RoundedCornerShape(12.dp),
-            enabled  = !isSubmitting && location != null && !isMockDetected,
+            enabled  = !isSubmitting && location != null && !isMockDetected &&
+                    (!isLocationDinamis || selectedLocationId != null),
             colors   = ButtonDefaults.buttonColors(
                 containerColor         = if (attendanceType == "check_in") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
                 disabledContainerColor = Color.Gray

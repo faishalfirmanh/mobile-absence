@@ -9,10 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.example.absen_android.network.RetrofitClient
 import kotlinx.coroutines.CancellationException
@@ -34,6 +37,7 @@ class AbsenForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loopJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -48,8 +52,6 @@ class AbsenForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Wajib dipanggil cepat setelah startForegroundService(); dilindungi karena Android 12+
-        // bisa menolak start foreground dari background.
         try {
             startAsForeground()
         } catch (e: Exception) {
@@ -77,10 +79,26 @@ class AbsenForegroundService : Service() {
                 val startedAt = SystemClock.elapsedRealtime()
 
                 // Pengaman: kalau service dimatikan paksa, alarm ini yang menghidupkannya lagi.
-                // Selama service hidup, alarm ini terus diundur sehingga tidak pernah menyala.
                 AbsenScheduler.scheduleWatchdog(applicationContext)
 
-                checkAndAlert(employeeId)
+                when (val keadaan = AbsenJadwal.keadaan(applicationContext)) {
+                    is AbsenJadwal.Keadaan.TanpaJadwal -> {
+                        // Jadwal belum diterima (mis. app baru di-update): ambil dari API,
+                        // paling sering 1x per 30 menit.
+                        if (AbsenJadwal.perluAmbilJadwal(applicationContext)) {
+                            checkAndAlert(employeeId, null)
+                        }
+                    }
+                    is AbsenJadwal.Keadaan.Menunggu -> {
+                        // Di luar jendela: TIDAK memanggil API.
+                    }
+                    is AbsenJadwal.Keadaan.DalamJendela -> {
+                        val selesai = checkAndAlert(employeeId, keadaan)
+                        if (selesai) {
+                            AbsenJadwal.tandaiSelesai(applicationContext, keadaan.tanggal, keadaan.tipe)
+                        }
+                    }
+                }
 
                 // total siklus = 60 detik (termasuk durasi alert ±15 detik)
                 val elapsed = SystemClock.elapsedRealtime() - startedAt
@@ -96,36 +114,62 @@ class AbsenForegroundService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-
     private fun debugToast(msg: String) {
+        if (!DEBUG_TOAST) return
         mainHandler.post {
-            android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_LONG).show()
+            Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
         }
     }
 
-    private suspend fun checkAndAlert(employeeId: Int) {
-        try {
+    /**
+     * Panggil API, bunyikan alert kalau perlu.
+     * @return true jika jendela ini sudah selesai (tidak perlu dicek lagi hari ini).
+     */
+    private suspend fun checkAndAlert(
+        employeeId: Int,
+        jendela: AbsenJadwal.Keadaan.DalamJendela?
+    ): Boolean {
+        return try {
             val resp = RetrofitClient.instance.checkAlreadyAbsen(
                 employeeId = employeeId,
                 dateNow = today()
             )
+
             if (resp.isSuccessful) {
                 val data = resp.body()?.data
-                Log.d(TAG, "perlu_getar=${data?.perlu_getar}, alasan=${data?.alasan}")
                 debugToast("DEBUG ok: perlu_getar=${data?.perlu_getar} alasan=${data?.alasan}")
-                if (data != null && data.perlu_getar) {
-                    AbsenAlert.fire(applicationContext, data.alasan)
+
+                if (data == null) {
+                    false
+                } else {
+                    // segarkan jadwal shif dari server
+                    AbsenJadwal.simpan(applicationContext, data.jadwal)
+
+                    if (data.perlu_getar) {
+                        AbsenAlert.fire(applicationContext, data.alasan)
+                        false
+                    } else {
+                        AbsenAlert.clear(applicationContext)   // sudah absen -> hapus notifikasi lama
+                        when (jendela?.tipe) {
+                            "check_in" -> data.check_in.status == "sudah"
+                            // check out hanya ditagih kalau sudah check in
+                            "check_out" -> data.check_out.status == "sudah" ||
+                                    data.check_in.status != "sudah"
+                            else -> false
+                        }
+                    }
                 }
             } else {
                 Log.w(TAG, "check_already_absen HTTP ${resp.code()}")
-                debugToast("DEBUG HTTP ${resp.code()}: ${resp.errorBody()?.string()?.take(120)}")
+                debugToast("DEBUG HTTP ${resp.code()}")
+                false
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Gagal cek absen", e)
             debugToast("DEBUG error: ${e.javaClass.simpleName}: ${e.message}")
+            false
         }
     }
 
@@ -148,7 +192,7 @@ class AbsenForegroundService : Service() {
         val notif: Notification = NotificationCompat.Builder(this, FGS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Pengingat absen aktif")
-            .setContentText("Mengecek status absen setiap 5 menit")
+            .setContentText("Mengecek status absen di sekitar jam masuk dan pulang")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pendingIntent)
@@ -181,5 +225,6 @@ class AbsenForegroundService : Service() {
         private const val INTERVAL_MS = 60_000L
         private const val FGS_CHANNEL_ID = "absen_fgs_v1"
         private const val FGS_NOTIF_ID = 1000
+        private const val DEBUG_TOAST = false    // ← ubah ke true kalau ingin lihat toast debug lagi
     }
 }

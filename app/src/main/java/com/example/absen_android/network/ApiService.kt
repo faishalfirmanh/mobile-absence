@@ -24,12 +24,25 @@ data class UserLokasi(
     val is_active: Boolean
 )
 
+
+data class Jadwal(
+    val shif_id: Int? = null,
+    val shif_name: String? = null,
+    val start_time: String,                 // "07:30:00"
+    val end_time: String,                   // "16:30:00"
+    val check_in_sebelum_menit: Int,
+    val check_in_sesudah_menit: Int,
+    val check_out_sebelum_menit: Int,
+    val check_out_sesudah_menit: Int
+)
 data class UserData(
     val id: Int,
     val fullname: String,
     val role: String,
     val username_machine: String,
-    val lokasi: UserLokasi? = null
+    val lokasi: UserLokasi? = null,
+    val is_location_dinamis: Any? = null,
+    val jadwal: Jadwal? = null
 )
 
 data class LoginResponse(
@@ -50,7 +63,8 @@ data class GetUserData(
     val is_login_device: Int? = null,
     val location: Int? = null,
     val location_name: String? = null,
-    val get_location: UserLokasi? = null
+    val get_location: UserLokasi? = null,
+    val is_location_dinamis: Any? = null
 )
 
 data class GetUserResponse(
@@ -74,7 +88,7 @@ data class AttendanceData(
     val attendance_date: String,
     val submitted_latitude: String,
     val submitted_longitude: String,
-    val distance_meters: String,
+    val distance_meters: String?,
     val device_id: String,
     val device_model: String,
     val status: String
@@ -84,7 +98,9 @@ data class AttendanceResponse(
     val success: Boolean,
     val message: String,
     val data: AttendanceData? = null,
-    val distance_meters: Double? = null
+    val distance_meters: Double? = null,
+    val location_name: String? = null,     // ← TAMBAH
+    val bypass_lokasi: Boolean? = null
 )
 
 // ── Izin ──────────────────────────────────────────────────────────────────────
@@ -188,24 +204,49 @@ data class YearlyReportResponse(
 
 // ── Check Already Absen (public, pakai key) ───────────────────────────────────
 data class AbsenTypeStatus(
-    val status: String,          // "sudah" | "belum" | "menunggu"
-    val batas_waktu: String,
-    val waktu_absen: String? = null
+    val status: String,                 // "sudah" | "belum" | "menunggu"
+    val waktu_absen: String? = null,
+    val jendela_mulai: String? = null,
+    val jendela_selesai: String? = null
 )
 
 data class CheckAbsenData(
     val employee_id: Int,
     val tanggal: String,
     val perlu_getar: Boolean,
-    val alasan: List<String> = emptyList(),   // ["check_in"] / ["check_out"] / keduanya
+    val alasan: List<String> = emptyList(),
     val check_in: AbsenTypeStatus,
-    val check_out: AbsenTypeStatus
+    val check_out: AbsenTypeStatus,
+    val jadwal: Jadwal? = null
 )
 
 data class CheckAbsenResponse(
     val status: Boolean,
     val message: String,
     val data: CheckAbsenData? = null
+)
+
+// ── Work Location (public, pakai key) ─────────────────────────────────────────
+data class WorkLocationItem(
+    val location_id: Int,
+    val location_name: String,
+    val latitude: String? = null,
+    val longitude: String? = null,
+    val radius_meters: String? = null,
+    val address: String? = null,
+    val is_active: Boolean? = null
+)
+
+data class WorkLocationListResponse(
+    val status: Boolean,
+    val message: String,
+    val data: List<WorkLocationItem>? = null
+)
+
+data class WorkLocationDetailResponse(
+    val status: Boolean,
+    val message: String,
+    val data: WorkLocationItem? = null
 )
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -349,4 +390,16 @@ interface ApiService {
         @Field("date_now") dateNow: String,
         @Field("key") key: String = "namiroh123"   // tanpa @, sama dengan yang berhasil di curl
     ): Response<CheckAbsenResponse>
+
+
+    @GET("public-access/get_working_location")
+    suspend fun getWorkingLocations(
+        @Query("key") key: String = "namiroh123"
+    ): Response<WorkLocationListResponse>
+
+    @GET("public-access/get_working_location_byId/{id}")
+    suspend fun getWorkingLocationById(
+        @Path("id") id: Int,
+        @Query("key") key: String = "namiroh123"
+    ): Response<WorkLocationDetailResponse>
 }

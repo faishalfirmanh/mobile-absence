@@ -31,7 +31,7 @@ class AbsenCheckWorker(
             when {
                 resp.isSuccessful -> {
                     val data = resp.body()?.data
-                    Log.d(TAG, "perlu_getar=${data?.perlu_getar}, alasan=${data?.alasan}")
+                    //Log.d(TAG, "perlu_getar=${data?.perlu_getar}, alasan=${data?.alasan}")
                     if (data != null && data.perlu_getar) {
                         AbsenAlert.fire(applicationContext, data.alasan)
                     }
